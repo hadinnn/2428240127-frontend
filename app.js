@@ -10,6 +10,21 @@ const { notFoundHandler, errorHandler } = require('./middlewares/errorHandler');
 const categoriesRoutes = require('./routes/categoriesRoutes'); 
 const articlesRoutes = require('./routes/articlesRoutes');
 
+if (!process.env.JWT_SECRET) {
+  console.error('JWT_SECRET belum diisi di .env');
+  process.exit(1);
+}
+
+if (!process.env.MONGODB_URI) {
+  console.error('MONGODB_URI belum diisi di .env');
+  process.exit(1);
+}
+
+if (!process.env.CORS_ORIGIN) {
+  console.error('CORS_ORIGIN belum diisi di .env');
+  process.exit(1);
+}
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 
