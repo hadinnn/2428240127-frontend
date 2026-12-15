@@ -8,6 +8,8 @@
     "start": "node app.js",
     "dev": "nodemon app.js",
     "seed": "node seed.js",
+    "seed:isi-dummy": "node seed.js --isi-dummy",
+    "seed:kategori-dummy": "node seed.js --kategori-dummy",
     "buat-admin": "node buatAdmin.js"
   },
   "keywords": [],

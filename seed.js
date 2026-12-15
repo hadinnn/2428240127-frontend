@@ -5,6 +5,20 @@ require('dotenv').config({ quiet: true });
 const mongoose = require('mongoose');
 const categories = require('./models/categoriesModel');
 const Article = require('./models/articlesModel');
+const daftarKategori = [
+  { kode: 'KE', nama: 'Kesehatan', deskripsi: 'Informasi dan tips seputar kesehatan tubuh, pikiran, dan kebiasaan hidup sehat.' },
+  { kode: 'ED', nama: 'Edukasi', deskripsi: 'Materi pembelajaran, wawasan, dan panduan untuk menambah pengetahuan.' },
+  { kode: 'EN', nama: 'Entertainment', deskripsi: 'Berita dan ulasan ringan tentang hiburan, film, musik, dan budaya populer.' },
+  { kode: 'TE', nama: 'Teknologi', deskripsi: 'Perkembangan teknologi, perangkat digital, aplikasi, dan inovasi.' },
+  { kode: 'GL', nama: 'Gaya Hidup', deskripsi: 'Inspirasi rutinitas, pengembangan diri, dan keseimbangan kehidupan sehari-hari.' },
+  { kode: 'KU', nama: 'Keuangan', deskripsi: 'Tips mengatur anggaran, menabung, berbelanja, dan merencanakan keuangan.' },
+  { kode: 'KL', nama: 'Kuliner', deskripsi: 'Resep, rekomendasi makanan, serta cerita tentang cita rasa dan tradisi kuliner.' },
+  { kode: 'WS', nama: 'Wisata', deskripsi: 'Rekomendasi destinasi, perjalanan, dan panduan menjelajahi tempat baru.' },
+  { kode: 'OR', nama: 'Olahraga', deskripsi: 'Aktivitas fisik, cabang olahraga, latihan, dan kebugaran.' },
+  { kode: 'LG', nama: 'Lingkungan', deskripsi: 'Kepedulian terhadap alam, pengurangan sampah, dan gaya hidup berkelanjutan.' },
+  { kode: 'BS', nama: 'Bisnis', deskripsi: 'Ide usaha, kewirausahaan, pemasaran, dan pengelolaan bisnis.' },
+  { kode: 'SB', nama: 'Seni dan Budaya', deskripsi: 'Karya seni, tradisi, sejarah, dan kekayaan budaya Nusantara.' },
+];
 
 const judul = [
   'Manfaat Jalan Kaki',
@@ -42,20 +56,77 @@ const namaPenulis = [
   'Eko Saputra',
 ];
 
+function kontenDummy(judulArtikel) {
+  const topik = judulArtikel.toLowerCase();
+  return `Ini adalah isi artikel dummy tentang ${topik}.\n\nMulailah dengan memahami kebutuhan dan menentukan tujuan yang realistis. Setelah itu, lakukan langkah sederhana secara bertahap dan pilih cara yang paling sesuai untuk diterapkan sehari-hari.\n\nEvaluasi hasilnya secara berkala. Pertahankan kebiasaan yang bermanfaat dan sesuaikan langkah berikutnya sesuai kebutuhan.`;
+}
+
 async function main() {
   await mongoose.connect(process.env.MONGODB_URI);
+
+  if (process.argv.includes('--kategori-dummy')) {
+    let ditambahkan = 0;
+    let dilengkapi = 0;
+
+    for (const kategori of daftarKategori) {
+      const tersimpan = await categories.findOne({ kode: kategori.kode });
+      if (!tersimpan) {
+        await categories.create(kategori);
+        ditambahkan += 1;
+      } else if (!tersimpan.deskripsi?.trim()) {
+        const hasil = await categories.updateOne(
+          {
+            _id: tersimpan._id,
+            $or: [
+              { deskripsi: { $exists: false } },
+              { deskripsi: null },
+              { deskripsi: /^\s*$/ },
+            ],
+          },
+          { $set: { deskripsi: kategori.deskripsi } },
+          { runValidators: true }
+        );
+        dilengkapi += hasil.modifiedCount;
+      }
+    }
+
+    console.log(`${ditambahkan} kategori ditambahkan, ${dilengkapi} deskripsi kategori dilengkapi.`);
+    await mongoose.disconnect();
+    return;
+  }
+
+  if (process.argv.includes('--isi-dummy')) {
+    const belumLengkap = await Article.find({
+      $or: [{ isi: { $exists: false } }, { isi: null }, { isi: /^\s*$/ }],
+    }).select('_id judul isi').lean();
+    let diperbarui = 0;
+
+    for (const artikel of belumLengkap) {
+      const hasil = await Article.updateOne(
+        {
+          _id: artikel._id,
+          $or: [{ isi: { $exists: false } }, { isi: null }, { isi: /^\s*$/ }],
+        },
+        { $set: { isi: kontenDummy(artikel.judul) } },
+        { runValidators: true }
+      );
+      diperbarui += hasil.modifiedCount;
+    }
+
+    console.log(`Konten dummy ditambahkan ke ${diperbarui} artikel yang masih kosong.`);
+    await mongoose.disconnect();
+    return;
+  }
+
   await Article.deleteMany({});
   await categories.deleteMany({});
 
-  const category = await categories.insertMany([
-    { kode: 'KE', nama: 'Kesehatan' },
-    { kode: 'ED', nama: 'Edukasi' },
-    { kode: 'EN', nama: 'Entertainment' },
-  ]);
+  const category = await categories.insertMany(daftarKategori);
 
   const articleData = judul.map((judul, i) => ({
     judul,
     articlesId: String(2301001 + i),
+    isi: kontenDummy(judul),
     bioPenulis: {
       nama: namaPenulis[i % namaPenulis.length],
       pekerjaan: pekerjaan[i % pekerjaan.length],

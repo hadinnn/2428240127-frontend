@@ -1,11 +1,12 @@
 const articles = require('../models/articlesModel');
+const ArticleCounter = require('../models/articleCounterModel');
 const categories = require('../models/categoriesModel');
 const { errorHttp } = require('../middlewares/errorHandler');
 
 const LIMIT_DEFAULT = 10;
 const LIMIT_MAKS = 50;
 const FIELD_SORT = ['judul', 'articlesId', 'createdAt'];
-const FIELD_BOLEH_DIPILIH = ['judul', 'articlesId', 'bioPenulis', 'categoriesId', 'createdAt'];
+const FIELD_BOLEH_DIPILIH = ['judul', 'articlesId', 'isi', 'bioPenulis', 'categoriesId', 'createdAt'];
 
 // Mengubah bilangan dari query string menjadi bilangan bulat yang aman
 function angkaAman(nilai, bawaan, min, maks) {
@@ -14,10 +15,41 @@ function angkaAman(nilai, bawaan, min, maks) {
   return Math.min(Math.max(n, min), maks);
 }
 
+async function idArtikelBerikutnya() {
+  const counter = await ArticleCounter.findByIdAndUpdate(
+    'articles',
+    { $inc: { seq: 1 } },
+    { new: true }
+  );
+  if (counter) return String(counter.seq);
+
+  const ids = await articles.distinct('articlesId', { articlesId: /^\d+$/ });
+  const idTerbesar = ids
+    .map(Number)
+    .filter(Number.isSafeInteger)
+    .reduce((terbesar, id) => Math.max(terbesar, id), 0);
+
+  try {
+    await ArticleCounter.create({ _id: 'articles', seq: idTerbesar });
+  } catch (err) {
+    if (err.code !== 11000) throw err;
+  }
+
+  return idArtikelBerikutnya();
+}
+
 exports.create = async (req, res) => {
-    const { judul, articlesId, bioPenulis, categoriesId } = req.body;
-    const articles = await articles.create({ judul, articlesId, bioPenulis, categoriesId });
-    res.status(201).json(articles);
+  const { judul, isi, bioPenulis, categoriesId } = req.body;
+  const articlesId = await idArtikelBerikutnya();
+  const article = await articles.create({
+    judul,
+    articlesId,
+    isi,
+    bioPenulis,
+    categoriesId,
+    author: req.user.id,
+  });
+  res.status(201).json(article);
 };
 
 exports.getAll = async (req, res) => {
@@ -86,10 +118,13 @@ exports.getById = async (req, res) => {
 };
 
 exports.update = async (req, res) => {
-  const { judul, articlesId, bioPenulis, categoriesId } = req.body;
-  const data = await articles.findByIdAndUpdate(
-    req.params.id,
-    { judul, articlesId, bioPenulis, categoriesId },
+  const { judul, isi, bioPenulis, categoriesId } = req.body;
+  const filter = { _id: req.params.id };
+  if (req.user.role !== 'admin') filter.author = req.user.id;
+
+  const data = await articles.findOneAndUpdate(
+    filter,
+    { judul, isi, bioPenulis, categoriesId },
     { returnDocument: 'after', runValidators: true }
   );
   if (!data) throw errorHttp(404, 'Data tidak ditemukan');

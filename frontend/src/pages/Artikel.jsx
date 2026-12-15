@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router';
-import { qs } from '../api.js';
+import { useRef, useState } from 'react';
+import { useOutletContext, useSearchParams } from 'react-router';
+import { api, qs } from '../api.js';
 import { useApi } from '../useApi.js';
 import ErrorBox from '../components/ErrorBox.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -10,47 +10,186 @@ const SORT = [
   { value: 'createdAt', label: 'Terlama' },
   { value: 'judul', label: 'Judul A–Z' },
   { value: '-judul', label: 'Judul Z–A' },
-  { value: 'articlesId', label: 'ID artikel naik' },
-  { value: '-articlesId', label: 'ID artikel turun' },
 ];
 
-export default function Artikel() {
-  const [params, setParams] = useSearchParams();
+const FORM_KOSONG = {
+  judul: '',
+  isi: '',
+  namaPenulis: '',
+  pekerjaan: '',
+  categoriesId: '',
+};
 
-  // Status filter disimpan di URL agar bisa dibagikan / di-refresh
+export default function Artikel() {
+  const { user } = useOutletContext();
+  const [params, setParams] = useSearchParams();
   const q = {
     page: params.get('page') || '1',
     limit: params.get('limit') || '10',
     sort: params.get('sort') || '-createdAt',
     categories: params.get('categories') || '',
-    pekerjaan: params.get('pekerjaan') || '',
   };
-  const [pekerjaanInput, setPekerjaanInput] = useState(q.pekerjaan);
-  // Sinkronkan input bila URL berubah (tombol back/forward)
-  useEffect(() => setPekerjaanInput(q.pekerjaan), [q.pekerjaan]);
+  const [form, setForm] = useState(FORM_KOSONG);
+  const [editing, setEditing] = useState(null);
+  const [formError, setFormError] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [formVisible, setFormVisible] = useState(false);
+  const [detail, setDetail] = useState(null);
+  const detailRequest = useRef(0);
 
-  const { data, error, loading } = useApi(`/articles${qs(q)}`);
+  const { data, error, loading, reload } = useApi(`/articles${qs(q)}`);
   const { data: daftarKategori } = useApi('/categories');
+  const baris = data?.data ?? [];
+  const bolehEdit = (artikel) => user?.role === 'admin'
+    || String(artikel.author?._id || artikel.author) === String(user?.id);
+  const tampilkanAksi = user && (user.role === 'admin' || baris.some(bolehEdit));
 
   const setQ = (perubahan) => {
     const baru = { ...q, ...perubahan };
-    // Filter berubah -> kembali ke halaman 1
     if (!('page' in perubahan)) baru.page = '1';
-    setParams(Object.fromEntries(Object.entries(baru).filter(([, v]) => v !== '')));
+    setParams(Object.fromEntries(Object.entries(baru).filter(([, value]) => value !== '')));
   };
 
-  const baris = data?.data ?? [];
+  const mulaiEdit = (artikel) => {
+    setEditing(artikel);
+    setForm({
+      judul: artikel.judul || '',
+      isi: artikel.isi || '',
+      namaPenulis: artikel.bioPenulis?.nama || '',
+      pekerjaan: artikel.bioPenulis?.pekerjaan || '',
+      categoriesId: artikel.categoriesId?._id || artikel.categoriesId || '',
+    });
+    setFormError(null);
+    setFormVisible(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const batalEdit = () => {
+    setEditing(null);
+    setForm(FORM_KOSONG);
+    setFormError(null);
+    setFormVisible(false);
+  };
+
+  const simpan = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setFormError(null);
+    const body = {
+      judul: form.judul.trim(),
+      isi: form.isi.trim(),
+      bioPenulis: {
+        nama: form.namaPenulis.trim(),
+        pekerjaan: form.pekerjaan.trim(),
+      },
+      categoriesId: form.categoriesId || undefined,
+    };
+    try {
+      await api(editing ? `/articles/${editing._id}` : '/articles', {
+        method: editing ? 'PUT' : 'POST',
+        body,
+      });
+      batalEdit();
+      reload();
+    } catch (requestError) {
+      setFormError(requestError);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const hapus = async (artikel) => {
+    if (!window.confirm(`Hapus artikel “${artikel.judul}”?`)) return;
+    try {
+      await api(`/articles/${artikel._id}`, { method: 'DELETE' });
+      reload();
+    } catch (requestError) {
+      setFormError(requestError);
+    }
+  };
+
+  const bukaDetail = async (artikel) => {
+    const requestId = ++detailRequest.current;
+    setDetail({ loading: true, article: null, error: null });
+    try {
+      const fullArticle = await api(`/articles/${artikel._id}`);
+      if (requestId === detailRequest.current) {
+        setDetail({ loading: false, article: fullArticle, error: null });
+      }
+    } catch (requestError) {
+      if (requestId === detailRequest.current) {
+        setDetail({ loading: false, article: null, error: requestError });
+      }
+    }
+  };
+
+  const tutupDetail = () => {
+    detailRequest.current += 1;
+    setDetail(null);
+  };
 
   return (
     <section>
       <div className="judul-halaman">
-        <h1>Artikel</h1>
+        <div>
+          <p className="eyebrow">RUANG BACA</p>
+          <h1>Artikel</h1>
+          <p className="redup">Temukan dan kelola artikel pilihan.</p>
+        </div>
+        {user ? (
+          <button
+            className="btn utama"
+            onClick={() => {
+              if (formVisible && !editing) batalEdit();
+              else { setEditing(null); setForm(FORM_KOSONG); setFormError(null); setFormVisible(true); }
+            }}
+          >
+            {formVisible && !editing ? 'Tutup formulir' : '+ Tulis artikel'}
+          </button>
+        ) : (
+          <p className="redup">Masuk untuk menulis artikel.</p>
+        )}
       </div>
 
-      <form
-        className="filter"
-        onSubmit={(e) => { e.preventDefault(); setQ({ pekerjaan: pekerjaanInput.trim() }); }}
-      >
+      {formVisible && user && (
+        <form className="kartu editor" onSubmit={simpan}>
+          <h2>{editing ? 'Ubah artikel' : 'Artikel baru'}</h2>
+          <ErrorBox error={formError} />
+          <div className="form-grid">
+            <label className="field">
+              <span>Judul</span>
+              <input required value={form.judul} onChange={(e) => setForm({ ...form, judul: e.target.value })} />
+            </label>
+            <label className="field field-penuh">
+              <span>Isi artikel</span>
+              <textarea required rows="8" value={form.isi} onChange={(e) => setForm({ ...form, isi: e.target.value })} />
+            </label>
+            <label className="field">
+              <span>Nama penulis</span>
+              <input value={form.namaPenulis} onChange={(e) => setForm({ ...form, namaPenulis: e.target.value })} />
+            </label>
+            <label className="field">
+              <span>Pekerjaan penulis</span>
+              <input value={form.pekerjaan} onChange={(e) => setForm({ ...form, pekerjaan: e.target.value })} />
+            </label>
+            <label className="field">
+              <span>Kategori</span>
+              <select value={form.categoriesId} onChange={(e) => setForm({ ...form, categoriesId: e.target.value })}>
+                <option value="">Tanpa kategori</option>
+                {(daftarKategori ?? []).map((kategori) => (
+                  <option key={kategori._id} value={kategori._id}>{kategori.nama} ({kategori.kode})</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="aksi-larik">
+            <button className="btn utama" disabled={saving}>{saving ? 'Menyimpan…' : 'Simpan artikel'}</button>
+            <button type="button" className="btn tipis" onClick={batalEdit}>Batal</button>
+          </div>
+        </form>
+      )}
+
+      <div className="filter">
         <label className="field">
           <span>Kategori</span>
           <select value={q.categories} onChange={(e) => setQ({ categories: e.target.value })}>
@@ -61,66 +200,107 @@ export default function Artikel() {
           </select>
         </label>
         <label className="field">
-          <span>Pekerjaan Penulis</span>
-          <input
-            value={pekerjaanInput}
-            placeholder="mis. Dosen"
-            onChange={(e) => setPekerjaanInput(e.target.value)}
-            onBlur={() => pekerjaanInput.trim() !== q.pekerjaan && setQ({ pekerjaan: pekerjaanInput.trim() })}
-          />
-        </label>
-        <label className="field">
           <span>Urutkan</span>
           <select value={q.sort} onChange={(e) => setQ({ sort: e.target.value })}>
-            {SORT.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            {SORT.map((sort) => <option key={sort.value} value={sort.value}>{sort.label}</option>)}
           </select>
         </label>
         <label className="field">
           <span>Per halaman</span>
           <select value={q.limit} onChange={(e) => setQ({ limit: e.target.value })}>
-            {['10', '25', '50'].map((n) => <option key={n}>{n}</option>)}
+            {['10', '25', '50'].map((number) => <option key={number}>{number}</option>)}
           </select>
         </label>
-      </form>
+      </div>
 
       <ErrorBox error={error} />
-
       <div className="kartu tabel-wrap">
         <table>
           <thead>
             <tr>
-              <th>No</th>
-              <th>Judul Artikel</th>
-              <th>Kategori</th>
-              <th>Nama Penulis</th>
+              <th>No</th><th>Judul artikel</th><th>Kategori</th><th>Nama penulis</th><th>Pekerjaan penulis</th>
+              {tampilkanAksi && <th>Aksi</th>}
             </tr>
           </thead>
           <tbody>
             {baris.map((artikel, index) => (
               <tr key={artikel._id}>
                 <td className="mono">{((data?.page ?? 1) - 1) * (data?.limit ?? 10) + index + 1}</td>
-                <td>{artikel.judul}</td>
+                <td>
+                  <button className="judul-artikel" onClick={() => bukaDetail(artikel)}>{artikel.judul}</button>
+                </td>
                 <td>
                   {artikel.categoriesId
-                    ? <span className="badge" title={artikel.categoriesId.nama}>{artikel.categoriesId.kode}</span>
+                    ? artikel.categoriesId.nama
                     : '—'}
                 </td>
                 <td>{artikel.bioPenulis?.nama || '—'}</td>
+                <td>{artikel.bioPenulis?.pekerjaan || '—'}</td>
+                {tampilkanAksi && (
+                  <td className="nowrap">
+                    {bolehEdit(artikel) && (
+                      <button className="btn tipis kecil" onClick={() => mulaiEdit(artikel)}>Ubah</button>
+                    )}
+                    {user.role === 'admin' && (
+                      <>
+                        {bolehEdit(artikel) && ' '}
+                        <button className="btn bahaya kecil" onClick={() => hapus(artikel)}>Hapus</button>
+                      </>
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
-        {loading && <p className="kosong">Memuat…</p>}
-        {!loading && !error && baris.length === 0 && <p className="kosong">Tidak ada artikel yang cocok.</p>}
+        {loading && <p className="kosong">Memuat artikel…</p>}
+        {!loading && !error && baris.length === 0 && <p className="kosong">Belum ada artikel yang cocok.</p>}
       </div>
-
       {data && (
         <Pagination
           page={data.page}
           totalPages={data.totalPages}
           total={data.total}
-          onChange={(p) => setQ({ page: String(p) })}
+          onChange={(page) => setQ({ page: String(page) })}
         />
+      )}
+      {detail && (
+        <div className="detail-overlay" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) tutupDetail();
+        }}>
+          <article className="detail-panel" role="dialog" aria-modal="true" aria-label="Detail artikel">
+            <div className="detail-header">
+              <div>
+                <p className="eyebrow">DETAIL ARTIKEL</p>
+                {detail.article && <h2 id="detail-judul">{detail.article.judul}</h2>}
+              </div>
+              <button className="btn tipis kecil" onClick={tutupDetail} aria-label="Tutup detail">Tutup</button>
+            </div>
+            {detail.loading && <p className="kosong">Memuat detail artikel…</p>}
+            <ErrorBox error={detail.error} />
+            {detail.article && (
+              <>
+                <div className="detail-meta">
+                  <span>Penulis: <b>{detail.article.bioPenulis?.nama || '—'}</b></span>
+                  <span>Pekerjaan: <b>{detail.article.bioPenulis?.pekerjaan || '—'}</b></span>
+                  <span>Kategori: <b>{detail.article.categoriesId?.nama || '—'}</b></span>
+                  <span>ID artikel: <b>{detail.article.articlesId}</b></span>
+                  <span>
+                    Diterbitkan: <b>{detail.article.createdAt
+                      ? new Date(detail.article.createdAt).toLocaleDateString('id-ID', { dateStyle: 'long' })
+                      : '—'}</b>
+                  </span>
+                </div>
+                <section className="detail-isi">
+                  <h3>Isi artikel</h3>
+                  {detail.article.isi
+                    ? detail.article.isi.split(/\n{2,}/).map((paragraf, index) => <p key={index}>{paragraf}</p>)
+                    : <p className="redup">Isi artikel belum tersedia. Silakan ubah artikel untuk menambahkan isinya.</p>}
+                </section>
+              </>
+            )}
+          </article>
+        </div>
       )}
     </section>
   );
